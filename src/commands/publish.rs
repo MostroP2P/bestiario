@@ -398,7 +398,7 @@ async fn load(
             default: assumptions.dev_fee_percentage_default,
         }),
         priced: Some(Priced {
-            book: load::rates::book(pool, from, now)
+            book: load::rates::book(pool, from, now, reference_currency)
                 .await
                 .context("loading the rate snapshots")?,
             code: reference_currency.to_string(),

@@ -53,8 +53,8 @@ pub async fn report(
     let orders =
         load::activity::completed_in(pool, &query.scope, window.from, window.until).await?;
     let book = match convert_to {
-        Some(_) => Some(
-            load::rates::book(pool, window.from, window.until)
+        Some(code) => Some(
+            load::rates::book(pool, window.from, window.until, code)
                 .await
                 .context("loading the rate snapshots")?,
         ),
