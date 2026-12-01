@@ -18,11 +18,21 @@ use super::instance_label;
 /// A quote qualifies for up to [`MAX_AGE_SECS`] after it is published, so
 /// the floor is that much below the window's; nothing published from
 /// `until` onwards can price an order that completed before it.
-pub async fn book<'e, E>(executor: E, from: i64, until: i64) -> Result<RateBook, sqlx::Error>
+///
+/// The book holds `code` alone: it is the one currency every caller prices
+/// in, and the others are most of the bytes (see
+/// [`repo::rates::quotes_between`]). Asked about any other currency, it
+/// answers as for one nobody quoted.
+pub async fn book<'e, E>(
+    executor: E,
+    from: i64,
+    until: i64,
+    code: &str,
+) -> Result<RateBook, sqlx::Error>
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let snapshots = repo::rates::published_between(executor, from - MAX_AGE_SECS, until)
+    let snapshots = repo::rates::quotes_between(executor, from - MAX_AGE_SECS, until, code)
         .await?
         .into_iter()
         .map(|snapshot| Snapshot {
@@ -118,7 +128,7 @@ mod tests {
         let mostro = "82fa8cb978b43c79b2156585bac2c011176a21d2aead6d9f7c575c005be88390";
 
         // Act
-        let book = book(&pool, 1_787_740_000, 1_787_800_000)
+        let book = book(&pool, 1_787_740_000, 1_787_800_000, "USD")
             .await
             .expect("book");
         let own = book.rate_at(mostro, "USD", 1_787_741_000).expect("a rate");

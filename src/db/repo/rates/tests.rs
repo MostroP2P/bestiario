@@ -170,3 +170,73 @@ async fn the_scope_narrows_the_query_and_not_the_answer_afterwards() {
         "unscoped, the same row is decoded and fails"
     );
 }
+
+#[tokio::test]
+async fn a_quote_read_carries_the_one_currency_asked_for_and_nothing_else() {
+    // Arrange: two snapshots quoting USD and ARS, one outside the window.
+    let pool = migrated().await;
+    store(&pool, &snapshot("a", 100, 50_000.0)).await;
+    store(&pool, &snapshot("b", 200, 51_000.0)).await;
+    store(&pool, &snapshot("c", 300, 52_000.0)).await;
+
+    // Act
+    let quotes = quotes_between(&pool, 100, 300, "USD").await.expect("read");
+
+    // Assert: only the window, oldest first, and only USD in each.
+    let read: Vec<(i64, Vec<(String, f64)>)> = quotes
+        .into_iter()
+        .map(|quote| (quote.published_at, quote.rates.into_iter().collect()))
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (100, vec![("USD".to_string(), 50_000.0)]),
+            (200, vec![("USD".to_string(), 51_000.0)]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_snapshot_that_does_not_quote_the_currency_is_left_out() {
+    // Arrange
+    let pool = migrated().await;
+    store(&pool, &snapshot("a", 100, 50_000.0)).await;
+
+    // Act
+    let quotes = quotes_between(&pool, 0, 1_000, "EUR").await.expect("read");
+
+    // Assert
+    assert!(quotes.is_empty());
+}
+
+#[tokio::test]
+async fn a_currency_code_is_matched_as_a_key_and_never_read_as_a_path() {
+    // Arrange: a code that a JSON path would misread.
+    let pool = migrated().await;
+    store(&pool, &snapshot("a", 100, 50_000.0)).await;
+
+    // Act
+    let quotes = quotes_between(&pool, 0, 1_000, "$.USD")
+        .await
+        .expect("read");
+
+    // Assert
+    assert!(quotes.is_empty());
+}
+
+#[tokio::test]
+async fn a_quote_that_is_not_a_number_fails_the_read_rather_than_vanishing() {
+    // Arrange: a row whose USD is a string, which ingestion never writes.
+    let pool = migrated().await;
+    store(&pool, &snapshot("a", 100, 50_000.0)).await;
+    sqlx::query("UPDATE rates SET rates_json = '{\"USD\":\"cheap\"}'")
+        .execute(&pool)
+        .await
+        .expect("corrupt");
+
+    // Act
+    let read = quotes_between(&pool, 0, 1_000, "USD").await;
+
+    // Assert
+    assert!(read.is_err());
+}

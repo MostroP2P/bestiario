@@ -88,7 +88,7 @@ async fn load_for(
 
     let priced = match series::priced_in(metric) {
         Some(code) => Some(Priced {
-            book: load::rates::book(pool, window.from, window.until)
+            book: load::rates::book(pool, window.from, window.until, &code)
                 .await
                 .context("loading the rate snapshots")?,
             code,
