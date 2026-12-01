@@ -15,6 +15,7 @@
 //! yields no rate, never a stale one dressed as a price.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// How old a snapshot may be and still price an order (§5).
 pub const MAX_AGE_SECS: i64 = 300;
@@ -63,8 +64,18 @@ impl RateQuote {
 /// `published_at`, with the positions of each instance's own in a map, so
 /// a lookup is a binary search to the instant and a walk back across the
 /// five minutes that can qualify — not a scan of the history.
+///
+/// Cheap to clone: the index is shared, never copied. A split series hands
+/// the book to every slice, and a copy per slice multiplied the archive's
+/// rates by the number of fiat codes, instances or kinds being split by.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RateBook {
+    index: Arc<Index>,
+}
+
+/// What a [`RateBook`] shares between its clones.
+#[derive(Debug, PartialEq, Default)]
+struct Index {
     /// Oldest first.
     snapshots: Vec<Snapshot>,
     /// Positions into `snapshots`, ascending, per publishing instance.
@@ -88,14 +99,16 @@ impl RateBook {
                 .push(position);
         }
         Self {
-            everyone: (0..snapshots.len()).collect(),
-            snapshots,
-            by_pubkey,
+            index: Arc::new(Index {
+                everyone: (0..snapshots.len()).collect(),
+                snapshots,
+                by_pubkey,
+            }),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.snapshots.is_empty()
+        self.index.snapshots.is_empty()
     }
 
     /// The rate for `fiat` at `at_ts`, as `pubkey` knew it.
@@ -112,6 +125,7 @@ impl RateBook {
     /// `None` when no instance had a usable rate for `fiat` at that instant.
     pub fn rate_at(&self, pubkey: &str, fiat: &str, at_ts: i64) -> Option<RateQuote> {
         let own = self
+            .index
             .by_pubkey
             .get(pubkey)
             .and_then(|positions| self.newest(positions, fiat, at_ts));
@@ -126,7 +140,7 @@ impl RateBook {
         // `everyone` is this index, built once: rebuilding it here made an
         // unquoted currency cost one allocation over the whole archive per
         // order asked about.
-        self.newest(&self.everyone, fiat, at_ts)
+        self.newest(&self.index.everyone, fiat, at_ts)
             .map(|(snapshot, rate)| RateQuote {
                 rate,
                 age_secs: at_ts - snapshot.published_at,
@@ -139,11 +153,11 @@ impl RateBook {
     /// Among `positions` (ascending by time), the newest snapshot within
     /// the bound before `at_ts` that quotes `fiat`.
     fn newest(&self, positions: &[usize], fiat: &str, at_ts: i64) -> Option<(&Snapshot, f64)> {
-        let end = positions.partition_point(|&i| self.snapshots[i].published_at <= at_ts);
+        let end = positions.partition_point(|&i| self.index.snapshots[i].published_at <= at_ts);
         positions[..end]
             .iter()
             .rev()
-            .map(|&i| &self.snapshots[i])
+            .map(|&i| &self.index.snapshots[i])
             .take_while(|snapshot| at_ts - snapshot.published_at <= MAX_AGE_SECS)
             .find_map(|snapshot| snapshot.rates.get(fiat).map(|rate| (snapshot, *rate)))
     }

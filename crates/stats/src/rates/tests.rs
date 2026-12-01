@@ -226,3 +226,21 @@ fn two_instances_publishing_in_the_same_second_are_ordered_by_pubkey() {
         }
     );
 }
+
+#[test]
+fn a_cloned_book_shares_its_snapshots_rather_than_copying_them() {
+    // Arrange: a split series hands one clone of the book to every slice,
+    // so a copy per clone multiplied the archive by the number of slices.
+    let book = RateBook::new(vec![Snapshot {
+        pubkey: "pk".to_string(),
+        published_at: 100,
+        rates: BTreeMap::from([("USD".to_string(), 50_000.0)]),
+    }]);
+
+    // Act
+    let copy = book.clone();
+
+    // Assert
+    assert!(std::sync::Arc::ptr_eq(&book.index, &copy.index));
+    assert_eq!(copy, book);
+}
