@@ -14,8 +14,9 @@
 //! cohort that started in it.
 //!
 //! The exception is the abandonment rate, which is a cohort figure by
-//! definition — of the orders *created* in the window, how many died without
-//! a taker — and is documented as such on [`Activity::abandonment_rate`].
+//! definition — of the orders *created* in the window and seen on the book,
+//! how many died without a taker — and is documented as such on
+//! [`Activity::abandonment_rate`].
 
 use std::collections::BTreeMap;
 
@@ -165,9 +166,14 @@ pub struct Activity {
     pub canceled: u64,
     /// `completed / (completed + canceled)`; `None` when neither happened.
     pub completion_rate: Option<f64>,
-    /// Of the orders created in the window, the share that went straight
-    /// from `pending` to `canceled` without a taker; `None` when nothing was
-    /// created.
+    /// Of the orders created in the window whose `pending` version was
+    /// archived, the share that went straight from `pending` to `canceled`
+    /// without a taker; `None` when there were none.
+    ///
+    /// An order first caught later in its lifecycle — usual in a backfill,
+    /// since a relay keeps only the latest version of a 38383 — is left out
+    /// on both sides: caught canceled, it may still have had a taker whose
+    /// `in-progress` version never reached the archive.
     pub abandonment_rate: Option<f64>,
     /// `pending` orders whose `expires_at` is still ahead of the clock.
     /// A figure about *now*, not about the window.
@@ -221,9 +227,16 @@ pub fn summarise_against(
     let current = Counts::over(orders, window);
     let previous = previous.map_or(Counts::NONE, |previous| Counts::over(orders, previous));
 
-    let abandoned = orders
+    // The abandonment cohort is the orders created in the window that were
+    // seen on the book: only for those does a missing `in-progress` version
+    // mean no taker came, rather than that it was never archived.
+    let listed: Vec<&Order> = orders
         .iter()
         .filter(|order| window.contains(order.created_at))
+        .filter(|order| order.pending_at.is_some())
+        .collect();
+    let abandoned = listed
+        .iter()
         .filter(|order| order.status == Status::Canceled && order.taken_at.is_none())
         .count() as u64;
 
@@ -232,7 +245,7 @@ pub fn summarise_against(
         completed: current.completed,
         canceled: current.canceled,
         completion_rate: ratio(current.completed, current.completed + current.canceled),
-        abandonment_rate: ratio(abandoned, current.created),
+        abandonment_rate: ratio(abandoned, listed.len() as u64),
         open_now: orders
             .iter()
             .filter(|order| order.status == Status::Pending)

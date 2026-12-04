@@ -419,7 +419,7 @@ Each currency block carries the same nine figures as the instance total:
 | `completed` | count | Orders that reached `success` in the window |
 | `canceled` | count | Orders that reached `canceled`, expiry included |
 | `completion_rate` | ratio | `completed / (completed + canceled)` |
-| `abandonment_rate` | ratio | Of those created, the share cancelled with no taker |
+| `abandonment_rate` | ratio | Of those created and seen on the book (`pending` version archived), the share cancelled with no taker |
 | `created_delta` | ratio | Growth against the previous window of the same length |
 | `completed_delta` | ratio | The same for `completed` |
 | `open_now` | count | `pending` orders still live — about *now*, not the window |

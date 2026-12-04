@@ -15,7 +15,8 @@ const WINDOW: Window = Window {
 };
 const NOW: i64 = 2_500;
 
-/// An order with the given lifecycle, everything else defaulted.
+/// An order with the given lifecycle, everything else defaulted. Its
+/// `pending` version was not seen: see [`listed`] for one that was.
 fn order(id: &str, created_at: i64, status: Status) -> Order {
     Order {
         order_id: id.to_string(),
@@ -40,24 +41,43 @@ fn order(id: &str, created_at: i64, status: Status) -> Order {
     }
 }
 
+/// [`order`], with its `pending` version archived at `created_at` — an order
+/// bestiario watched enter the book, as the live subscription does.
+fn listed(id: &str, created_at: i64, status: Status) -> Order {
+    Order {
+        pending_at: Some(created_at),
+        ..order(id, created_at, status)
+    }
+}
+
 fn completed(id: &str, created_at: i64, taken_at: i64, success_at: i64) -> Order {
     Order {
         taken_at: Some(taken_at),
         success_at: Some(success_at),
-        ..order(id, created_at, Status::Success)
+        ..listed(id, created_at, Status::Success)
     }
 }
 
 fn abandoned(id: &str, created_at: i64, canceled_at: i64) -> Order {
     Order {
         canceled_at: Some(canceled_at),
-        ..order(id, created_at, Status::Canceled)
+        ..listed(id, created_at, Status::Canceled)
     }
 }
 
 fn canceled_after_taker(id: &str, created_at: i64, taken_at: i64, canceled_at: i64) -> Order {
     Order {
         taken_at: Some(taken_at),
+        canceled_at: Some(canceled_at),
+        ..listed(id, created_at, Status::Canceled)
+    }
+}
+
+/// Canceled, and first caught already canceled — the usual shape of a
+/// backfill, where the relay kept only the latest version. Whether it ever
+/// had a taker is unknown.
+fn caught_canceled(id: &str, created_at: i64, canceled_at: i64) -> Order {
+    Order {
         canceled_at: Some(canceled_at),
         ..order(id, created_at, Status::Canceled)
     }
@@ -66,7 +86,7 @@ fn canceled_after_taker(id: &str, created_at: i64, taken_at: i64, canceled_at: i
 fn pending(id: &str, created_at: i64, expires_at: i64) -> Order {
     Order {
         expires_at: Some(expires_at),
-        ..order(id, created_at, Status::Pending)
+        ..listed(id, created_at, Status::Pending)
     }
 }
 
@@ -135,6 +155,36 @@ fn abandonment_rate_is_the_share_of_the_created_cohort_that_died_without_a_taker
 
     // a1 only: t1 was canceled but had a taker; a2 was created before the window.
     assert_eq!(activity.abandonment_rate, Some(1.0 / 6.0));
+}
+
+#[test]
+fn abandonment_rate_leaves_out_orders_whose_pending_version_was_never_seen() {
+    // Arrange: the dataset, plus two orders created in the window that were
+    // first caught already canceled. Either may have had a taker whose
+    // `in-progress` version expired off the relay before it was archived.
+    let mut orders = dataset();
+    orders.push(caught_canceled("b1", 1_500, 1_700));
+    orders.push(caught_canceled("b2", 1_600, 1_800));
+
+    // Act
+    let activity = summarise(&orders, WINDOW, NOW);
+
+    // Assert: both are still created and canceled orders, but neither is
+    // counted toward abandonment on either side of the ratio — still 1/6,
+    // not 3/8.
+    assert_eq!(activity.created, 8);
+    assert_eq!(activity.canceled, 5);
+    assert_eq!(activity.abandonment_rate, Some(1.0 / 6.0));
+}
+
+#[test]
+fn abandonment_rate_is_missing_when_no_order_created_in_the_window_was_seen_listed() {
+    let orders = vec![caught_canceled("b1", 1_500, 1_700)];
+
+    let activity = summarise(&orders, WINDOW, NOW);
+
+    assert_eq!(activity.created, 1);
+    assert_eq!(activity.abandonment_rate, None);
 }
 
 #[test]

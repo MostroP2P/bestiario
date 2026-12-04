@@ -479,7 +479,7 @@ indistinguishable from a quiet day.
 | Orders completed | ∑ `final_status = success` with `success_at` in the period |
 | Orders canceled | ∑ `final_status = canceled` (includes expired) |
 | Completion rate | completed / (completed + canceled) |
-| No-taker abandonment rate | direct `pending → canceled` / created |
+| No-taker abandonment rate | direct `pending → canceled` / created, over the orders whose `pending` version is archived: one first caught later in its lifecycle (a backfill sees only a relay's latest version) may have had a taker whose `in-progress` version never reached the archive, so it is left out of both sides; none such → no figure |
 | Open orders now | live `pending` (`expires_at > now`) |
 | In-progress orders now | `in-progress`, taken within the last 24 h (the `in-progress` version's `created_at`, else the order's; one dated ahead of the clock has not been taken yet): an order whose outcome never reached the archive would otherwise count forever, and a dispute argued for longer than a day drops out with it |
 | Δ month over month | growth % of created and completed |
