@@ -536,14 +536,15 @@ things keep the sample smaller than the market:
   happens, records it. Time to fill and time to complete therefore grow
   only with live-sync uptime, and a gap in `sync` shrinks the sample for
   that period without a marker.
-- Mostro publishes `in-progress` only for a buy order in
-  `waiting-payment` or a sell order in `waiting-buyer-invoice` (see §6.9).
-  A sell order taken with an invoice in the take message, or taken in
-  Cashu escrow mode, goes from `pending` to `success` on the wire: it never
-  counts towards time to complete (or time to fill), although it counts
-  towards full cycle when its `pending` version was seen. Time to complete
-  covers buy orders and sell orders taken without an invoice. The fix is
-  upstream: [MostroP2P/mostro#1129](https://github.com/MostroP2P/mostro/issues/1129).
+- mostrod publishes `in-progress` at every take, whatever the order's
+  kind and whichever waiting status the take leads to
+  ([MostroP2P/mostro#1130](https://github.com/MostroP2P/mostro/pull/1130)).
+  Before that fix a sell order taken with an invoice in the take message,
+  or taken in Cashu escrow mode, went straight to `waiting-payment`, which
+  was published only for a buy order: on the wire it went from `pending`
+  to `success` (or `canceled`) with no `in-progress` version. Events from
+  instances running an older mostrod still have that shape, and it is
+  not repaired here (see §6.9).
 
 "Taken" is the first `in-progress` version published, so time to complete
 covers the buyer's invoice when one is asked for, the hold invoice, the
@@ -606,11 +607,14 @@ between nodes does not enter.
 - Dispute → order: 38386 does not include `order-id`.
 - Cancellation reason (expired, admin, cooperative): collapsed into `canceled`.
 - Intermediate statuses (`fiat-sent`, `dispute`): arrive as `in-progress`.
-- When a sell order was taken with an invoice, or in Cashu escrow mode:
-  Mostro publishes `in-progress` only for a buy order in `waiting-payment`
-  or a sell order in `waiting-buyer-invoice`, so on those paths the order
-  goes from `pending` straight to `success` and has no take time (§6.4,
-  *Coverage*).
+- Whether an order published by a mostrod older than
+  [#1130](https://github.com/MostroP2P/mostro/pull/1130) was taken, when
+  it was a sell order taken with an invoice or in Cashu escrow mode
+  (§6.4, *Coverage*): it went from `pending` straight to `success` or
+  `canceled` on the wire. Completed, it has no take time, though it still
+  counts towards full cycle. Canceled — the maker did not pay the hold
+  invoice in time — it reads as abandoned without a taker (§6.1), and
+  nothing in the event tells it apart from one that was.
 - Whether a given day was actually being indexed: the archive knows its
   earliest event, not which days had a live subscription. Buckets before
   that event report `—`; a gap *after* it — a sync that was down for a day —
