@@ -487,3 +487,30 @@ async fn a_leg_published_in_the_same_second_as_the_cancel_comes_before_it() {
     // Assert
     assert_eq!(loaded[0].closed_from, Some(activity::Status::InProgress));
 }
+
+#[tokio::test]
+async fn two_legs_in_one_second_are_read_in_the_projection_s_order() {
+    // Arrange: a requeue — `in-progress` and `pending` in one second — and
+    // the cancel a second later. `refresh_projection` breaks a same-second
+    // tie on the lower event id, so the `pending` here ("aa-") is the
+    // version the order's history ends on before the cancel.
+    let pool = migrated().await;
+    ingest(&pool, &version("o1", ALPHA, T0, Status::Pending)).await;
+    let taken = OrderVersion {
+        event_id: "zz-taken".to_string(),
+        ..version("o1", ALPHA, T0 + 10, Status::InProgress)
+    };
+    let requeued = OrderVersion {
+        event_id: "aa-requeued".to_string(),
+        ..version("o1", ALPHA, T0 + 10, Status::Pending)
+    };
+    ingest(&pool, &taken).await;
+    ingest(&pool, &requeued).await;
+    ingest(&pool, &version("o1", ALPHA, T0 + 11, Status::Canceled)).await;
+
+    // Act
+    let loaded = orders(&pool, &mainnet()).await.expect("load");
+
+    // Assert
+    assert_eq!(loaded[0].closed_from, Some(activity::Status::Pending));
+}

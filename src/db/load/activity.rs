@@ -114,13 +114,16 @@ where
                 -- The leg a canceled order closed from: the latest version
                 -- before its first cancel. A version in the cancel's own
                 -- second counts as before it — a status cannot follow its
-                -- order's end — so the tie is never left to the event id.
+                -- order's end — so that tie is never left to the event id.
+                -- Two legs in one second are ordered as `refresh_projection`
+                -- orders them, lower event id first, so the leg read here is
+                -- the one the projection's history ends on.
                 CASE WHEN o.final_status = 'canceled' THEN
                     (SELECT v.status FROM order_versions v
                       WHERE v.order_id = o.order_id
                         AND v.status <> 'canceled'
                         AND v.created_at <= o.canceled_at
-                      ORDER BY v.created_at DESC, v.event_id DESC LIMIT 1)
+                      ORDER BY v.created_at DESC, v.event_id ASC LIMIT 1)
                 END AS closed_from,
                 (SELECT v.expires_at FROM order_versions v
                   WHERE v.order_id = o.order_id

@@ -182,9 +182,9 @@ pub struct Activity {
     /// on both sides: caught canceled, it may still have had a taker whose
     /// `in-progress` version never reached the archive.
     pub abandonment_rate: Option<f64>,
-    /// Orders canceled in the window from `pending`: published, and closed
-    /// without a taker — the requeue of a taker who walked away resets an
-    /// order to the book, so it counts here too.
+    /// Orders canceled in the window from `pending`: canceled or expired
+    /// while on the book. An order a taker walked away from went back to
+    /// the book first, so it closes from `pending` and counts here too.
     pub untaken: u64,
     /// `untaken / (completed + canceled)`; `None` when nothing closed.
     pub untaken_rate: Option<f64>,
