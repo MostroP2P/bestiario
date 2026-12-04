@@ -34,6 +34,7 @@ fn order(id: &str, direction: Direction, fiat: &str, created_at: i64, sats: i64)
         taken_at: None,
         success_at: None,
         canceled_at: None,
+        closed_from: None,
         expires_at: None,
     }
 }

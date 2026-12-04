@@ -130,6 +130,13 @@ pub struct Order {
     pub success_at: Option<i64>,
     /// `created_at` of the first `canceled` version.
     pub canceled_at: Option<i64>,
+    /// For a canceled order, the status of the version right before its
+    /// first `canceled` one — the leg it closed from: `pending` when it
+    /// left the book untaken (a taker who walked away sent it back there
+    /// first), `in-progress` when a trade was under way. `None` when it
+    /// did not cancel, or when nothing before the cancel was archived —
+    /// an order first caught already canceled, usual in a backfill.
+    pub closed_from: Option<Status>,
     /// From the latest version; what decides whether a `pending` order is
     /// still open.
     pub expires_at: Option<i64>,
@@ -175,6 +182,22 @@ pub struct Activity {
     /// on both sides: caught canceled, it may still have had a taker whose
     /// `in-progress` version never reached the archive.
     pub abandonment_rate: Option<f64>,
+    /// Orders canceled in the window from `pending`: published, and closed
+    /// without a taker — the requeue of a taker who walked away resets an
+    /// order to the book, so it counts here too.
+    pub untaken: u64,
+    /// `untaken / (completed + canceled)`; `None` when nothing closed.
+    pub untaken_rate: Option<f64>,
+    /// Orders canceled in the window from `in-progress`: taken, and closed
+    /// without reaching `success`.
+    pub not_completed: u64,
+    /// `not_completed / (completed + canceled)`; `None` when nothing closed.
+    pub not_completed_rate: Option<f64>,
+    /// Orders canceled in the window with no archived leg before the
+    /// cancel, which therefore can be neither of the two above. With them,
+    /// `completed + untaken + not_completed + unclassified` is every order
+    /// that closed in the window.
+    pub unclassified: u64,
     /// `pending` orders whose `expires_at` is still ahead of the clock.
     /// A figure about *now*, not about the window.
     pub open_now: u64,
@@ -240,12 +263,19 @@ pub fn summarise_against(
         .filter(|order| order.status == Status::Canceled && order.taken_at.is_none())
         .count() as u64;
 
+    let closed = current.completed + current.canceled;
+
     Activity {
         created: current.created,
         completed: current.completed,
         canceled: current.canceled,
-        completion_rate: ratio(current.completed, current.completed + current.canceled),
+        completion_rate: ratio(current.completed, closed),
         abandonment_rate: ratio(abandoned, listed.len() as u64),
+        untaken: current.untaken,
+        untaken_rate: ratio(current.untaken, closed),
+        not_completed: current.not_completed,
+        not_completed_rate: ratio(current.not_completed, closed),
+        unclassified: current.canceled - current.untaken - current.not_completed,
         open_now: orders
             .iter()
             .filter(|order| order.status == Status::Pending)
@@ -269,12 +299,16 @@ pub fn summarise_against(
     }
 }
 
-/// The three dated counts of a window, so the current and the previous one
-/// are computed by the same code.
+/// The dated counts of a window, so the current and the previous one are
+/// computed by the same code.
 struct Counts {
     created: u64,
     completed: u64,
     canceled: u64,
+    /// Of `canceled`, the ones that closed from `pending`.
+    untaken: u64,
+    /// Of `canceled`, the ones that closed from `in-progress`.
+    not_completed: u64,
 }
 
 impl Counts {
@@ -284,6 +318,8 @@ impl Counts {
         created: 0,
         completed: 0,
         canceled: 0,
+        untaken: 0,
+        not_completed: 0,
     };
 
     fn over(orders: &[Order], window: Window) -> Self {
@@ -301,13 +337,20 @@ impl Counts {
                     .then_some(order.success_at)
                     .flatten()
             }),
-            canceled: dated(|order| {
-                (order.status == Status::Canceled)
-                    .then_some(order.canceled_at)
-                    .flatten()
-            }),
+            canceled: dated(|order| canceled_at(order, None)),
+            untaken: dated(|order| canceled_at(order, Some(Status::Pending))),
+            not_completed: dated(|order| canceled_at(order, Some(Status::InProgress))),
         }
     }
+}
+
+/// When `order` was canceled, if it was — and, when `from` is given, only
+/// if it closed from that leg.
+fn canceled_at(order: &Order, from: Option<Status>) -> Option<i64> {
+    let closed_from_it = from.is_none_or(|from| order.closed_from == Some(from));
+    (order.status == Status::Canceled && closed_from_it)
+        .then_some(order.canceled_at)
+        .flatten()
 }
 
 /// `numerator / denominator`, or nothing when there is nothing to divide by.
@@ -451,7 +494,7 @@ pub fn report(
     }
 }
 
-/// One [`Activity`] as the nine metrics of §6.1, all observed.
+/// One [`Activity`] as the fourteen metrics of §6.1, all observed.
 pub fn metrics(prefix: &str, activity: &Activity) -> Vec<Metric> {
     let mut metrics = dated_metrics(prefix, activity);
     metrics.extend([
@@ -461,7 +504,7 @@ pub fn metrics(prefix: &str, activity: &Activity) -> Vec<Metric> {
     metrics
 }
 
-/// The seven metrics of §6.1 that are about the window, leaving out the two
+/// The twelve metrics of §6.1 that are about the window, leaving out the two
 /// that are about *now*.
 ///
 /// A monthly report is a sequence of windows, and `open_now` is the same
@@ -475,6 +518,11 @@ pub fn dated_metrics(prefix: &str, activity: &Activity) -> Vec<Metric> {
         count(prefix, "canceled", activity.canceled),
         ratio_metric(prefix, "completion_rate", activity.completion_rate),
         ratio_metric(prefix, "abandonment_rate", activity.abandonment_rate),
+        count(prefix, "untaken", activity.untaken),
+        ratio_metric(prefix, "untaken_rate", activity.untaken_rate),
+        count(prefix, "not_completed", activity.not_completed),
+        ratio_metric(prefix, "not_completed_rate", activity.not_completed_rate),
+        count(prefix, "unclassified", activity.unclassified),
         ratio_metric(prefix, "created_delta", activity.created_delta),
         ratio_metric(prefix, "completed_delta", activity.completed_delta),
     ]

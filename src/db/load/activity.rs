@@ -111,6 +111,17 @@ where
                   WHERE v.order_id = o.order_id AND v.status = 'pending') AS pending_at,
                 (SELECT MIN(v.created_at) FROM order_versions v
                   WHERE v.order_id = o.order_id AND v.status = 'in-progress') AS taken_at,
+                -- The leg a canceled order closed from: the latest version
+                -- before its first cancel. A version in the cancel's own
+                -- second counts as before it — a status cannot follow its
+                -- order's end — so the tie is never left to the event id.
+                CASE WHEN o.final_status = 'canceled' THEN
+                    (SELECT v.status FROM order_versions v
+                      WHERE v.order_id = o.order_id
+                        AND v.status <> 'canceled'
+                        AND v.created_at <= o.canceled_at
+                      ORDER BY v.created_at DESC, v.event_id DESC LIMIT 1)
+                END AS closed_from,
                 (SELECT v.expires_at FROM order_versions v
                   WHERE v.order_id = o.order_id
                   ORDER BY v.created_at DESC, v.event_id ASC LIMIT 1) AS expires_at
@@ -187,6 +198,7 @@ struct Row {
     success_at: Option<i64>,
     canceled_at: Option<i64>,
     taken_at: Option<i64>,
+    closed_from: Option<String>,
     expires_at: Option<i64>,
 }
 
@@ -239,6 +251,10 @@ impl Row {
             taken_at: self.taken_at,
             success_at: self.success_at,
             canceled_at: self.canceled_at,
+            closed_from: self
+                .closed_from
+                .map(|closed| decode("closed_from", Status::parse(&closed)).map(status))
+                .transpose()?,
             expires_at: self.expires_at,
         })
     }

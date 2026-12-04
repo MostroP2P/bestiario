@@ -479,7 +479,11 @@ indistinguishable from a quiet day.
 | Orders completed | ∑ `final_status = success` with `success_at` in the period |
 | Orders canceled | ∑ `final_status = canceled` (includes expired) |
 | Completion rate | completed / (completed + canceled) |
-| No-taker abandonment rate | direct `pending → canceled` / created, over the orders whose `pending` version is archived: one first caught later in its lifecycle (a backfill sees only a relay's latest version) may have had a taker whose `in-progress` version never reached the archive, so it is left out of both sides; none such → no figure |
+| No-taker abandonment rate | direct `pending → canceled` / created, over the orders whose `pending` version is archived: one first caught later in its lifecycle (a backfill sees only a relay's latest version) may have had a taker whose `in-progress` version never reached the archive, so it is left out of both sides; none such → no figure. **Deprecated**: superseded by the untaken and not-completed rows below, and removed once clients have moved to them |
+| Untaken orders | ∑ canceled in the period (dated by `canceled_at`) whose **closing leg** is `pending`: published, and closed without a taker. The closing leg is the status of the latest version before the first `canceled` one; a version in the cancel's own second counts as before it. A requeue (`in-progress → pending`, a taker who walked away) resets the order, so `pending → in-progress → pending → canceled` is untaken |
+| Not completed orders | ∑ canceled in the period whose closing leg is `in-progress`: taken, and closed without `success` — a cooperative or admin cancel, a dispute settled for the seller, a hold invoice never paid. An order still `in-progress` has not closed and is in neither |
+| Unclassified cancellations | ∑ canceled in the period with no version archived before the cancel — first caught already `canceled`, as a backfill usually meets one — so neither of the two above can be told |
+| Untaken / not-completed rate | untaken / (completed + canceled), not completed / (completed + canceled): the same denominator as the completion rate, so completed + untaken + not completed + unclassified is every order that closed in the period |
 | Open orders now | live `pending` (`expires_at > now`) |
 | In-progress orders now | `in-progress`, taken within the last 24 h (the `in-progress` version's `created_at`, else the order's; one dated ahead of the clock has not been taken yet): an order whose outcome never reached the archive would otherwise count forever, and a dispute argued for longer than a day drops out with it |
 | Δ month over month | growth % of created and completed |
@@ -613,8 +617,11 @@ between nodes does not enter.
   (§6.4, *Coverage*): it went from `pending` straight to `success` or
   `canceled` on the wire. Completed, it has no take time, though it still
   counts towards full cycle. Canceled — the maker did not pay the hold
-  invoice in time — it reads as abandoned without a taker (§6.1), and
-  nothing in the event tells it apart from one that was.
+  invoice in time — it reads as untaken (§6.1), and nothing in the event
+  tells it apart from an order that was.
+- How an order first caught already `canceled` closed: from the book or
+  from a trade. It is counted as an unclassified cancellation (§6.1) rather
+  than guessed at.
 - Whether a given day was actually being indexed: the archive knows its
   earliest event, not which days had a live subscription. Buckets before
   that event report `—`; a gap *after* it — a sync that was down for a day —

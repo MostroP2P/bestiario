@@ -33,6 +33,7 @@ fn order(id: &str, instance: &str, fiat: &str, at: i64, sats: i64) -> Order {
         taken_at: None,
         success_at: None,
         canceled_at: None,
+        closed_from: None,
         expires_at: Some(at + 86_400),
     }
 }

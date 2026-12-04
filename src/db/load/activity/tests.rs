@@ -106,6 +106,7 @@ async fn a_completed_order_carries_its_whole_lifecycle() {
             taken_at: Some(T0 + 600),
             success_at: Some(T0 + 1_200),
             canceled_at: None,
+            closed_from: None,
             expires_at: Some(T0 + 1_200 + 900),
         }]
     );
@@ -394,4 +395,95 @@ async fn orders_are_listed_by_their_created_at_tag() {
     // Assert
     let ids: Vec<&str> = loaded.iter().map(|o| o.order_id.as_str()).collect();
     assert_eq!(ids, ["o1", "o2"]);
+}
+
+/// The leg an order closed from, after ingesting `statuses` one second
+/// apart.
+async fn closed_from(statuses: &[Status]) -> Option<activity::Status> {
+    let pool = migrated().await;
+    for (offset, status) in statuses.iter().enumerate() {
+        ingest(&pool, &version("o1", ALPHA, T0 + offset as i64, *status)).await;
+    }
+    let loaded = orders(&pool, &mainnet()).await.expect("load");
+    loaded[0].closed_from
+}
+
+#[tokio::test]
+async fn an_order_canceled_from_the_book_closed_from_pending() {
+    let closed = closed_from(&[Status::Pending, Status::Canceled]).await;
+
+    assert_eq!(closed, Some(activity::Status::Pending));
+}
+
+#[tokio::test]
+async fn an_order_canceled_after_a_take_closed_from_in_progress() {
+    let closed = closed_from(&[Status::Pending, Status::InProgress, Status::Canceled]).await;
+
+    assert_eq!(closed, Some(activity::Status::InProgress));
+}
+
+#[tokio::test]
+async fn an_order_requeued_and_then_canceled_closed_from_pending() {
+    let closed = closed_from(&[
+        Status::Pending,
+        Status::InProgress,
+        Status::Pending,
+        Status::Canceled,
+    ])
+    .await;
+
+    assert_eq!(closed, Some(activity::Status::Pending));
+}
+
+#[tokio::test]
+async fn an_order_requeued_taken_again_and_canceled_closed_from_in_progress() {
+    let closed = closed_from(&[
+        Status::Pending,
+        Status::InProgress,
+        Status::Pending,
+        Status::InProgress,
+        Status::Canceled,
+    ])
+    .await;
+
+    assert_eq!(closed, Some(activity::Status::InProgress));
+}
+
+#[tokio::test]
+async fn an_order_first_caught_canceled_has_no_closing_leg() {
+    let closed = closed_from(&[Status::Canceled]).await;
+
+    assert_eq!(closed, None);
+}
+
+#[tokio::test]
+async fn an_order_that_did_not_cancel_has_no_closing_leg() {
+    let closed = closed_from(&[Status::Pending, Status::InProgress, Status::Success]).await;
+
+    assert_eq!(closed, None);
+}
+
+#[tokio::test]
+async fn a_leg_published_in_the_same_second_as_the_cancel_comes_before_it() {
+    // Arrange: an `in-progress` and the `canceled` in one second. Event ids
+    // are chosen so the cancel sorts *first* by id, which a tie broken on
+    // the id alone would read as the order closing before it was taken.
+    let pool = migrated().await;
+    ingest(&pool, &version("o1", ALPHA, T0, Status::Pending)).await;
+    let taken = OrderVersion {
+        event_id: "zz-taken".to_string(),
+        ..version("o1", ALPHA, T0 + 10, Status::InProgress)
+    };
+    let canceled = OrderVersion {
+        event_id: "aa-canceled".to_string(),
+        ..version("o1", ALPHA, T0 + 10, Status::Canceled)
+    };
+    ingest(&pool, &taken).await;
+    ingest(&pool, &canceled).await;
+
+    // Act
+    let loaded = orders(&pool, &mainnet()).await.expect("load");
+
+    // Assert
+    assert_eq!(loaded[0].closed_from, Some(activity::Status::InProgress));
 }

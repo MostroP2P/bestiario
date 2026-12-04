@@ -84,7 +84,7 @@ Eight reports × five windows = forty documents, all of which exist.
 | Report | What it answers |
 | --- | --- |
 | `summary` | The headline: created, completed, volume, active instances, open disputes. |
-| `orders` | Order activity: created, completed, cancelled, completion and abandonment rates, the live book. |
+| `orders` | Order activity: created, completed, cancelled, the completion rate, untaken and not-completed orders, the live book. |
 | `volume` | Sats traded, ticket sizes, size distribution, buy/sell split, per-currency totals in both sats and the currency itself, and a converted total in the reference currency. |
 | `market` | Market structure: buy/sell pressure, premiums, market-price and range shares, currency and payment-method concentration. |
 | `disputes` | Disputes opened and resolved, by status, initiator and outcome, plus the disputes still waiting for a solver right now. |
@@ -419,7 +419,12 @@ Each currency block carries the same nine figures as the instance total:
 | `completed` | count | Orders that reached `success` in the window |
 | `canceled` | count | Orders that reached `canceled`, expiry included |
 | `completion_rate` | ratio | `completed / (completed + canceled)` |
-| `abandonment_rate` | ratio | Of those created and seen on the book (`pending` version archived), the share cancelled with no taker |
+| `abandonment_rate` | ratio | **Deprecated**, to be removed: read `untaken` and `untaken_rate`. Of those created and seen on the book (`pending` version archived), the share cancelled with no taker |
+| `untaken` | count | Orders cancelled in the window from `pending`: published and closed without a taker. A taker who walked away sends the order back to `pending`, which does not count as a take |
+| `untaken_rate` | ratio | `untaken / (completed + canceled)` |
+| `not_completed` | count | Orders cancelled in the window from `in-progress`: taken, and closed without `success` |
+| `not_completed_rate` | ratio | `not_completed / (completed + canceled)` |
+| `unclassified` | count | Orders cancelled in the window whose history before the cancel was not archived. `completed + untaken + not_completed + unclassified = completed + canceled` |
 | `created_delta` | ratio | Growth against the previous window of the same length |
 | `completed_delta` | ratio | The same for `completed` |
 | `open_now` | count | `pending` orders still live — about *now*, not the window |
@@ -505,7 +510,8 @@ them; `completion_rate` per currency is `completed / (completed + canceled)`
 and derives from two of them, and the rest is a per-instance question.
 
 Series columns (`series:orders:*`): `created`, `completed`, `canceled`,
-`completion_rate`, `abandonment_rate` — and **no column per currency**, at
+`completion_rate`, `abandonment_rate` (deprecated), `untaken`,
+`untaken_rate`, `not_completed`, `not_completed_rate`, `unclassified` — and **no column per currency**, at
 any resolution. The two `_now` figures and the two `_delta` ones are absent
 by design too: one kind is about the clock rather than the window, and the
 other is already a change.
@@ -683,7 +689,8 @@ One row per instance, for a league table.
 Column names are the metric names above with the family prefix stripped.
 
 - `series:orders:*` — `created`, `completed`, `canceled`, `completion_rate`,
-  `abandonment_rate`
+  `abandonment_rate` (deprecated), `untaken`, `untaken_rate`,
+  `not_completed`, `not_completed_rate`, `unclassified`
 - `series:volume:*` — `sats`, `completed`, `ticket_avg`, `ticket_p50`,
   `ticket_p90`, `largest`, the five `size.*`, `buy_sats`, `sell_sats`, the
   `fiat.<CODE>.*` group and the `in.<CODE>.*` group
