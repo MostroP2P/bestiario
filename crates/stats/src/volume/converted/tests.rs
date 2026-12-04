@@ -33,6 +33,7 @@ fn order(id: &str, pubkey: &str, success_at: i64, sats: i64) -> Order {
         taken_at: None,
         success_at: Some(success_at),
         canceled_at: None,
+        closed_from: None,
         expires_at: None,
     }
 }

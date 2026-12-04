@@ -51,6 +51,7 @@ fn order(id: &str, created_at: i64, sats: i64) -> Order {
         taken_at: Some(created_at + 60),
         success_at: Some(created_at + DAY),
         canceled_at: None,
+        closed_from: None,
         expires_at: Some(created_at + 2 * DAY),
     }
 }

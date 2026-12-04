@@ -31,6 +31,7 @@ fn order(id: &str, status: Status, success_at: Option<i64>, sats: i64) -> Order 
         taken_at: None,
         success_at,
         canceled_at: None,
+        closed_from: None,
         expires_at: None,
     }
 }

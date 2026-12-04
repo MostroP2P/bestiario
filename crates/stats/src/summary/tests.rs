@@ -28,6 +28,7 @@ fn order(id: &str, pubkey: &str, fiat: &str, methods: &[&str], status: Status, s
         taken_at: None,
         success_at: (status == Status::Success).then_some(1_200),
         canceled_at: (status == Status::Canceled).then_some(1_200),
+        closed_from: None,
         expires_at: None,
     }
 }

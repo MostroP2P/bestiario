@@ -84,7 +84,7 @@ Eight reports × five windows = forty documents, all of which exist.
 | Report | What it answers |
 | --- | --- |
 | `summary` | The headline: created, completed, volume, active instances, open disputes. |
-| `orders` | Order activity: created, completed, cancelled, completion and abandonment rates, the live book. |
+| `orders` | Order activity: created, completed, cancelled, the completion rate, untaken and not-completed orders, the live book. |
 | `volume` | Sats traded, ticket sizes, size distribution, buy/sell split, per-currency totals in both sats and the currency itself, and a converted total in the reference currency. |
 | `market` | Market structure: buy/sell pressure, premiums, market-price and range shares, currency and payment-method concentration. |
 | `disputes` | Disputes opened and resolved, by status, initiator and outcome, plus the disputes still waiting for a solver right now. |
@@ -411,7 +411,7 @@ the ones that did something in this window, or have an order live right
 now; enumerate them from the payload rather than assuming a fixed set, and
 treat a missing code as zero on every count.
 
-Each currency block carries the same nine figures as the instance total:
+Each currency block carries the same fourteen figures as the instance total:
 
 | Suffix | Unit | Meaning |
 | --- | --- | --- |
@@ -419,16 +419,24 @@ Each currency block carries the same nine figures as the instance total:
 | `completed` | count | Orders that reached `success` in the window |
 | `canceled` | count | Orders that reached `canceled`, expiry included |
 | `completion_rate` | ratio | `completed / (completed + canceled)` |
-| `abandonment_rate` | ratio | Of those created and seen on the book (`pending` version archived), the share cancelled with no taker |
+| `abandonment_rate` | ratio | **Deprecated**, to be removed: read `untaken` and `untaken_rate`. Of those created and seen on the book (`pending` version archived), the share cancelled with no taker |
+| `untaken` | count | Orders cancelled in the window whose closing leg — the last archived status before the cancel — is `pending`: cancelled or expired while on the book. An order a taker walked away from went back to `pending` and closes from there too, so it counts here |
+| `untaken_rate` | ratio | `untaken / (completed + canceled)` |
+| `not_completed` | count | Orders cancelled in the window from `in-progress`: taken, and closed without `success` |
+| `not_completed_rate` | ratio | `not_completed / (completed + canceled)` |
+| `unclassified` | count | Orders cancelled in the window whose history before the cancel was not archived. `completed + untaken + not_completed + unclassified = completed + canceled` |
 | `created_delta` | ratio | Growth against the previous window of the same length |
 | `completed_delta` | ratio | The same for `completed` |
 | `open_now` | count | `pending` orders still live — about *now*, not the window |
 | `in_progress_now` | count | Orders taken within the last 24 h and not yet finished — also about *now* |
 
-**These sum.** An order names exactly one currency and belongs to exactly
-one instance, so the currency blocks partition the instance's orders and the
-instances partition the network's. Add currencies for an instance total; add
-instances for the network's mix by currency. Nothing is double-counted.
+**The counts sum; the rates do not.** An order names exactly one currency
+and belongs to exactly one instance, so the currency blocks partition the
+instance's orders and the instances partition the network's. Add the counts
+of currencies for an instance total; add instances for the network's mix by
+currency. Nothing is double-counted. A rate is not added: two currencies
+with an untaken rate of ½ each make ½, not 1. Sum its numerator and its
+denominator (`completed + canceled`) and divide.
 
 That is *not* true of payment methods, which an order may name several of at
 once and which are attributed to each rather than divided between them —
@@ -496,7 +504,7 @@ Both scopes also break those orders down by currency, to different depths:
 | | Per currency |
 | --- | --- |
 | `orders:<window>` (network) | **Four counts**: `orders.<CODE>.created`, `.completed`, `.canceled`, `.open_now` |
-| `orders:<window>:i:<pubkey>` | **All nine figures**: the whole block again as `orders.<CODE>.*` |
+| `orders:<window>:i:<pubkey>` | **All fourteen figures**: the whole block again as `orders.<CODE>.*` |
 
 The network document is the shallower one because the network's currency
 list has no ceiling while the document size does (PUB §6.1.1). The four it
@@ -505,7 +513,8 @@ them; `completion_rate` per currency is `completed / (completed + canceled)`
 and derives from two of them, and the rest is a per-instance question.
 
 Series columns (`series:orders:*`): `created`, `completed`, `canceled`,
-`completion_rate`, `abandonment_rate` — and **no column per currency**, at
+`completion_rate`, `abandonment_rate` (deprecated), `untaken`,
+`untaken_rate`, `not_completed`, `not_completed_rate`, `unclassified` — and **no column per currency**, at
 any resolution. The two `_now` figures and the two `_delta` ones are absent
 by design too: one kind is about the clock rather than the window, and the
 other is already a change.
@@ -683,7 +692,8 @@ One row per instance, for a league table.
 Column names are the metric names above with the family prefix stripped.
 
 - `series:orders:*` — `created`, `completed`, `canceled`, `completion_rate`,
-  `abandonment_rate`
+  `abandonment_rate` (deprecated), `untaken`, `untaken_rate`,
+  `not_completed`, `not_completed_rate`, `unclassified`
 - `series:volume:*` — `sats`, `completed`, `ticket_avg`, `ticket_p50`,
   `ticket_p90`, `largest`, the five `size.*`, `buy_sats`, `sell_sats`, the
   `fiat.<CODE>.*` group and the `in.<CODE>.*` group

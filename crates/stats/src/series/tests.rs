@@ -37,6 +37,7 @@ fn order(id: &str, created_at: i64, fiat: &str) -> Order {
         taken_at: None,
         success_at: None,
         canceled_at: None,
+        closed_from: None,
         expires_at: Some(created_at + DAY),
     }
 }

@@ -201,8 +201,14 @@ fn window_metrics(report: Report, data: &Data, window: Window, now: i64) -> Vec<
 /// above. The rates and the deltas do not sum — a completion rate is not
 /// the sum of completion rates — and `completion_rate` is anyway
 /// `completed / (completed + canceled)`, which a client derives from two
-/// of these. What is left, `abandonment_rate` and the deltas, is in the
+/// of these. What is left, the other rates and the deltas, is in the
 /// scoped documents for whoever wants it per instance.
+///
+/// `untaken`, `not_completed` and `unclassified` sum across currencies
+/// too, but they are a breakdown of `canceled` rather than a figure of
+/// their own: three more per currency would put the block at seven, most
+/// of the way back to the size this one was cut down from, to split a
+/// count the document already carries.
 pub fn fiat_counts(orders: &[Order], window: Window, now: i64) -> Vec<Metric> {
     activity::slice(orders, activity::Dimension::Fiat)
         .into_iter()

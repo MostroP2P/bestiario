@@ -37,6 +37,7 @@ fn order(id: &str, created_at: i64, status: Status) -> Order {
         taken_at: None,
         success_at: None,
         canceled_at: None,
+        closed_from: None,
         expires_at: None,
     }
 }
@@ -61,6 +62,7 @@ fn completed(id: &str, created_at: i64, taken_at: i64, success_at: i64) -> Order
 fn abandoned(id: &str, created_at: i64, canceled_at: i64) -> Order {
     Order {
         canceled_at: Some(canceled_at),
+        closed_from: Some(Status::Pending),
         ..listed(id, created_at, Status::Canceled)
     }
 }
@@ -69,6 +71,7 @@ fn canceled_after_taker(id: &str, created_at: i64, taken_at: i64, canceled_at: i
     Order {
         taken_at: Some(taken_at),
         canceled_at: Some(canceled_at),
+        closed_from: Some(Status::InProgress),
         ..listed(id, created_at, Status::Canceled)
     }
 }
@@ -80,6 +83,17 @@ fn caught_canceled(id: &str, created_at: i64, canceled_at: i64) -> Order {
     Order {
         canceled_at: Some(canceled_at),
         ..order(id, created_at, Status::Canceled)
+    }
+}
+
+/// Taken, sent back to the book by a taker who walked away, and then
+/// canceled from `pending`: the requeue reset it, so it closed untaken.
+fn requeued_then_canceled(id: &str, created_at: i64, taken_at: i64, canceled_at: i64) -> Order {
+    Order {
+        taken_at: Some(taken_at),
+        canceled_at: Some(canceled_at),
+        closed_from: Some(Status::Pending),
+        ..listed(id, created_at, Status::Canceled)
     }
 }
 
@@ -97,6 +111,9 @@ fn pending(id: &str, created_at: i64, expires_at: i64) -> Order {
 /// - canceled (canceled_at in window): a1, t1, a2 → **3**
 /// - completion rate: 3 / (3 + 3) = **0.5**
 /// - abandonment: of the 6 created, a1 died without a taker → **1/6**
+/// - closed in the window: 3 completed + 3 canceled → **6**; of the canceled,
+///   a1 and a2 closed from `pending` (untaken → **2**, 2/6) and t1 from
+///   `in-progress` (not completed → **1**, 1/6); none unclassified
 /// - open now (pending, expires > 2500): p1 → **1** (p2 expired)
 /// - in progress now: i1 → **1**
 /// - previous window `[0, 1000)`: created c4, a2, p2, i1 → 4; completed: none
@@ -155,6 +172,83 @@ fn abandonment_rate_is_the_share_of_the_created_cohort_that_died_without_a_taker
 
     // a1 only: t1 was canceled but had a taker; a2 was created before the window.
     assert_eq!(activity.abandonment_rate, Some(1.0 / 6.0));
+}
+
+#[test]
+fn untaken_and_not_completed_split_the_canceled_by_the_leg_that_closed_them() {
+    // Arrange / Act
+    let activity = summarise(&dataset(), WINDOW, NOW);
+
+    // Assert
+    assert_eq!(activity.untaken, 2, "a1 and a2 closed from pending");
+    assert_eq!(activity.not_completed, 1, "t1 closed from in-progress");
+    assert_eq!(activity.unclassified, 0);
+    assert_eq!(activity.untaken_rate, Some(2.0 / 6.0));
+    assert_eq!(activity.not_completed_rate, Some(1.0 / 6.0));
+}
+
+#[test]
+fn untaken_and_not_completed_are_dated_by_when_the_order_closed() {
+    // Arrange: created before the window and closed inside it, and created
+    // inside it and closed after it.
+    let orders = vec![
+        canceled_after_taker("early", 500, 600, 1_500),
+        canceled_after_taker("late", 1_500, 1_600, 2_500),
+        abandoned("late-untaken", 1_900, 2_100),
+    ];
+
+    // Act
+    let activity = summarise(&orders, WINDOW, NOW);
+
+    // Assert
+    assert_eq!(
+        activity.not_completed, 1,
+        "only `early` closed in the window"
+    );
+    assert_eq!(activity.untaken, 0);
+    assert_eq!(activity.not_completed_rate, Some(1.0));
+}
+
+#[test]
+fn an_order_requeued_by_its_taker_and_then_canceled_is_untaken() {
+    let orders = vec![requeued_then_canceled("r1", 1_100, 1_200, 1_500)];
+
+    let activity = summarise(&orders, WINDOW, NOW);
+
+    assert_eq!(activity.untaken, 1);
+    assert_eq!(activity.not_completed, 0);
+}
+
+#[test]
+fn a_cancel_with_no_archived_leg_before_it_is_unclassified() {
+    // Arrange: the dataset plus an order first caught already canceled.
+    let mut orders = dataset();
+    orders.push(caught_canceled("b1", 1_500, 1_700));
+
+    // Act
+    let activity = summarise(&orders, WINDOW, NOW);
+
+    // Assert: it stays in `canceled` and in the denominator, so the shares
+    // no longer add up to 1 by exactly its share.
+    assert_eq!(activity.unclassified, 1);
+    assert_eq!(activity.untaken, 2);
+    assert_eq!(activity.not_completed, 1);
+    assert_eq!(activity.untaken_rate, Some(2.0 / 7.0));
+    assert_eq!(activity.not_completed_rate, Some(1.0 / 7.0));
+}
+
+#[test]
+fn completed_untaken_not_completed_and_unclassified_partition_the_closed_orders() {
+    let mut orders = dataset();
+    orders.push(caught_canceled("b1", 1_500, 1_700));
+    orders.push(requeued_then_canceled("r1", 1_100, 1_200, 1_500));
+
+    let activity = summarise(&orders, WINDOW, NOW);
+
+    assert_eq!(
+        activity.completed + activity.untaken + activity.not_completed + activity.unclassified,
+        activity.completed + activity.canceled
+    );
 }
 
 #[test]
@@ -292,6 +386,8 @@ fn a_window_with_nothing_in_it_reports_no_rates_rather_than_zero_ones() {
     assert_eq!(activity.created, 0);
     assert_eq!(activity.completion_rate, None);
     assert_eq!(activity.abandonment_rate, None);
+    assert_eq!(activity.untaken_rate, None);
+    assert_eq!(activity.not_completed_rate, None);
     assert_eq!(activity.created_delta, None);
 }
 
@@ -355,7 +451,7 @@ fn the_weekday_histogram_starts_on_monday() {
 }
 
 #[test]
-fn the_global_report_names_the_nine_figures_of_the_spec() {
+fn the_global_report_names_the_fourteen_figures_of_the_spec() {
     let names: Vec<String> = report(&dataset(), WINDOW, NOW, None, ALL)
         .into_iter()
         .map(|metric| metric.name)
@@ -369,6 +465,11 @@ fn the_global_report_names_the_nine_figures_of_the_spec() {
             "orders.canceled",
             "orders.completion_rate",
             "orders.abandonment_rate",
+            "orders.untaken",
+            "orders.untaken_rate",
+            "orders.not_completed",
+            "orders.not_completed_rate",
+            "orders.unclassified",
             "orders.created_delta",
             "orders.completed_delta",
             "orders.open_now",
@@ -407,10 +508,10 @@ fn a_monthly_report_has_one_block_per_month_in_the_window() {
         .map(|metric| metric.name)
         .collect();
 
-    // Seven per month: the two "now" figures are not dated and are left out.
-    assert_eq!(names.len(), 14);
+    // Twelve per month: the two "now" figures are not dated and are left out.
+    assert_eq!(names.len(), 24);
     assert_eq!(names[0], "orders.2026-07.created");
-    assert_eq!(names[7], "orders.2026-08.created");
+    assert_eq!(names[12], "orders.2026-08.created");
     assert!(
         names.iter().all(|name| !name.ends_with("_now")),
         "{names:?}"

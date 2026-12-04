@@ -49,6 +49,7 @@ source of truth for formats, schema and metrics. This document only answers
 | 4 | Discovery, series and market views | 39–44 | `series`, `market <FIAT>`, relay/instance discovery |
 | 5 | Hardening | 45 | Coverage ≥ 95% overall and 100% across `crates/stats` and `ingest::parse` (SPEC §12) |
 | 6 | Publication (Nostr) | 46–53 | `bestiario publish` puts a verifiable snapshot on the relays; a client renders it from a pubkey, not a host |
+| 7 | Order outcomes | 54–55 | Every closed order reads as completed, untaken, not completed or unclassified, and the abandonment rate is gone from the documents |
 
 Phases 0–2 produce the first genuinely useful release (`v0.1.0`): counts,
 dev fees and disputes, all observed, no inference — and, in PR 31, the README
@@ -212,6 +213,17 @@ Section references in the `Scope` column below are to
 | 51 | `feat(publish): restatement and --republish` | M | 50 | `revision`, `restated_at` and `restated_because` (§8), and the rule that an unchanged payload hash is not a revision and is not re-signed during an ordinary run. `--republish [--from] [--until]` regenerates a range from the archive alone, which is what makes "the relay is not the archive" (§1.1) true rather than aspirational: the recovery path for a pruned relay, a new relay or a schema migration. It overrides that skip — the documents a pruned relay is missing are mostly the unchanged ones, so a run that honoured the skip would send it nothing — and signs afresh rather than replaying stored events, because a cache of signed events is the state §1.1 says the daemon does not keep. |
 | 52 | `feat(publish): per-instance orders documents` | M | 51 | `orders:<window>:i:<pubkey>` for every instance the archive knows (§6.1.1): that instance's §6.1 activity block, plus the same block per currency it traded. The cross of instance against currency exists in no other document — `instances` and `compare` carry one row per instance, `market` the network's concentration — and it is what a client needs to render "this instance trades ARS, USD and BRL, in these proportions". The currency blocks partition the instance's orders, so a client may sum them across currencies and across instances; the network-wide `orders` document deliberately carries none, because the network's currency list is unbounded and nine figures per code walks the largest document in the snapshot into the ceiling of §9.1. `docs/NOSTR-CLIENT.md` is the catalogue this makes worth writing: every address and every metric, for whoever builds the client. |
 | 53 | `feat(publish): the network's orders by currency` | S | 52 | Four counts per currency on the network-wide `orders:<window>` — `created`, `completed`, `canceled`, `open_now` — so "how many successful ARS orders did the network do" is one document rather than a sum over every instance. Four and not the nine of PR 52's scoped blocks because the network's currency list has no ceiling and §9.1 does: at ~85 bytes a metric, nine figures over a hundred codes is ~76 KB and past the default limit, in the largest document of the snapshot, where the failure mode is a run that publishes nothing. The four are the ones that sum, so the per-instance documents still add up to this one — asserted, not described. Added in the snapshot rather than in `series::Family::Activity`, so the series gains no column per currency: a column per code per bucket is the same size problem in the shape that already repeats a row per day. |
+
+---
+
+## Phase 7 — Order outcomes
+
+Splitting the canceled orders by how they closed, so a reader sees what became of the orders that did not complete instead of an abandonment rate that named them wrongly. Issue #106.
+
+| # | Title | Size | Depends | Scope |
+|---|---|---|---|---|
+| 54 | `feat(stats): untaken and not-completed orders` | M | 53 | Issue #106. SPEC §6.1 splits `canceled` by the leg that closed the order — the latest version before the first cancel: `untaken` (from `pending`, a requeue included), `not_completed` (from `in-progress`) and `unclassified` (nothing archived before the cancel), with `untaken_rate` and `not_completed_rate` over `completed + canceled`, the completion rate's denominator, so the four add up to every order that closed. Dated by `canceled_at`, like the rest of §6.1. Published in every `orders` document and as series columns, not in the network's currency blocks (the size argument of row 53). `abandonment_rate` stays, deprecated, until the frontend reads the new figures. |
+| 55 | `refactor(stats)!: drop the abandonment rate` | S | 54 | Issue #106, once bestiario-fe#48 ships. Removes `abandonment_rate` from `Activity`, the documents, the series columns and the docs; breaking for any other client, which `docs/NOSTR-CLIENT.md` states. |
 
 ---
 
